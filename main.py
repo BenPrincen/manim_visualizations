@@ -1,14 +1,20 @@
+from math import tan
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
-
+import json
 from manim import *
 
 # Resolve image paths relative to this script so they work from any cwd
 SCRIPT_DIR = Path(__file__).resolve().parent
 IMAGES_DIR = SCRIPT_DIR / "images"
 
+
+with open("coords.json", "r") as f:
+    coords = json.load(f)
+
+points = [(d["center_x"], d["center_y"]) for d in coords["zoom_coords"]]
 
 def center_crop_image(
     path: Path | str,
@@ -71,6 +77,39 @@ def apply_circular_mask(arr: np.ndarray) -> np.ndarray:
     return arr
 
 
+def circular_crop_with_border(
+    image_path: Path | str,
+    center_x: int,
+    center_y: int,
+    *,
+    crop_fraction: float = 0.2,
+    height: float = 2.2,
+    border_offset: float = 0.04,
+    stroke_width: float = 3,
+    stroke_color: str = BLACK,
+) -> Group:
+    """Build a Group containing a circular crop of the image at (center_x, center_y) and a circle drawn under it as border.
+
+    Returns Group(border_circle, crop_image) so the border is behind the crop. Caller can position the group.
+    """
+    path = Path(image_path)
+    crop_arr = center_crop_image(path, crop_fraction=crop_fraction, center_x=center_x, center_y=center_y)
+    apply_circular_mask(crop_arr)
+    crop_img = ImageMobject(crop_arr)
+    crop_img.height = height
+
+    crop_radius = crop_img.height / 2
+    border_circle = Circle(
+        radius=crop_radius + border_offset,
+        stroke_color=stroke_color,
+        stroke_width=stroke_width,
+        fill_opacity=0,
+    )
+    border_circle.move_to(crop_img.get_center())
+
+    return Group(border_circle, crop_img)
+
+
 class Main(Scene):
     """A simple scene: circle, square, and title."""
 
@@ -93,7 +132,7 @@ class Slide_5(Scene):
         self.camera.background_color = WHITE
 
         phone_path = str(IMAGES_DIR / "phone_in_hand.png")
-        other_path = str(IMAGES_DIR / "Baskin_New_Engineering.png")
+        other_path = str(IMAGES_DIR / "Baskin_New_Engineering_rotated_8deg.png")
 
         phone_img = ImageMobject(phone_path)
         other_img = ImageMobject(other_path)
@@ -122,18 +161,51 @@ def pixel_to_manim(image_mobject, px: float, py: float, img_width: int, img_heig
     ul = image_mobject.get_corner(UL)
     return ul + RIGHT * (px / img_width) * image_mobject.width + DOWN * (py / img_height) * image_mobject.height
 
+def define_cones(
+    tip_point: np.ndarray | tuple[float, float] | None = None,
+    *,
+    radius: float = 2.2,
+    angle: float = PI / 4,
+    color: str = BLUE,
+    fill_opacity: float = 0.35,
+    stroke_width: float = 0,
+) -> Sector:
+    """Create a sector (cone) with optional tip at a specific coordinate.
+    tip_point: place the tip (arc center / vertex) at this point; 2D (x, y) or 3D array.
+    """
+    cone = Sector(
+        radius=radius,
+        angle=angle,
+        color=color,
+        fill_opacity=fill_opacity,
+        stroke_width=stroke_width,
+    )
+    if tip_point is not None:
+        tip = np.array([*tip_point, 0.0]) if len(np.array(tip_point).flat) == 2 else np.array(tip_point)
+        if hasattr(cone, "move_arc_center_to"):
+            cone.move_arc_center_to(tip)
+        else:
+            cone.shift(tip - cone.get_arc_center())
+    return cone
+
 
 class Slide_6(Scene):
     """Slide 6: robot appears, then Baskin with red dot at (center_x, center_y)."""
 
+    def visualize_points(self, manim_img, img_w, img_h, points: list[tuple[float, float]]):
+        for point in points:
+            manim_point = pixel_to_manim(manim_img, point[0], point[1], img_w, img_h)
+            dot = Dot(point=manim_point, color=RED, radius=0.03)
+            self.add(dot)
+
     def construct(self):
         self.camera.background_color = WHITE
 
-        center_x = 177
-        center_y = 322
+        center_x = 185
+        center_y = 340      
 
         robot_path = str(IMAGES_DIR / "robot.png")
-        baskin_path = IMAGES_DIR / "Baskin_New_Engineering.png"
+        baskin_path = IMAGES_DIR / "Baskin_New_Engineering_rotated_8deg.png"
         with Image.open(baskin_path) as img:
             img_w, img_h = img.size
 
@@ -145,19 +217,63 @@ class Slide_6(Scene):
         robot_img.height = robot_height
         baskin_img.height = baskin_height
 
-        robot_img.move_to(LEFT * 2)
-        baskin_img.next_to(robot_img, RIGHT, buff=1.0)
+        robot_img.move_to(LEFT * 4.5)
+        baskin_img.next_to(robot_img, RIGHT * 3.5, buff=1.0)
+
+        robot_label = Text("PALMS", font="Lato", font_size=36, color=BLACK).next_to(robot_img, UP, buff=0.2)
 
         # Robot appears first
-        self.play(FadeIn(robot_img), run_time=0.6)
+        self.play(FadeIn(robot_img), FadeIn(robot_label), run_time=1)
         self.wait(0.3)
 
         # Baskin appears to the right of the robot
-        self.play(FadeIn(baskin_img), run_time=0.6)
+        self.play(FadeIn(baskin_img), run_time=1)
         self.wait(0.3)
+
+        # Visualize zoom in points.
+        self.visualize_points(baskin_img, img_w, img_h, points)
+
+        # Cone (field of view) emanates from the robot toward the floor plan
+        cone_tip = robot_img.get_right() + UP * 0.63 + LEFT * 0.8
+        cone = define_cones(tip_point=cone_tip)
+        cone.rotate(-PI / 8, about_point=cone_tip)
+        self.play(FadeIn(cone), run_time=0.6)
+        self.wait(0.3)
+
+        # Circular crop of floor plan at (center_x, center_y) with border circle
+        circle_height = tan(45 / 2) * 2.2 + 0.35
+        print(circle_height)
+        baskin_circular_crop = circular_crop_with_border(
+            baskin_path,
+            center_x,
+            center_y,
+            crop_fraction=0.2,
+            height=circle_height,
+        )
+
+        dot = Dot(baskin_circular_crop.get_center(), color=RED)
+        self.play(FadeIn(dot), run_time=0.4)
+        self.play(FadeOut(dot), run_time=0.4)
+        # self.remove(dot)
+
+        baskin_circular_crop.next_to(cone.get_right(), aligned_edge=LEFT)
+        baskin_circular_crop.shift(LEFT * 1.5)
 
         # Red dot at (center_x, center_y) on the Baskin image
         dot_pos = pixel_to_manim(baskin_img, center_x, center_y, img_w, img_h)
-        red_dot = Dot(point=dot_pos, color=RED, radius=0.12)
-        self.play(FadeIn(red_dot), run_time=0.4)
-        self.wait()
+
+        dot = Dot(baskin_circular_crop.get_center(), color=RED)
+        
+        self.play(FadeIn(dot), run_time=0.4)
+         
+        self.play(FadeIn(baskin_circular_crop), FadeIn(dot), run_time=0.4)
+        self.wait(0.2)
+
+
+        """
+        Plan:
+        1. Have the robot appear and then the floor plan.
+        2. The robot should then observe an area of the floor plan. This is represented by a cropped part of the floor plan showing up in front of the robot.
+        3. Afterwards, red dots should appear at the saved locations with redundant structure. Cropped portions should appear near the dots to represent all possibilities.
+        4. A question mark should appear over the robot's head to represent confusion.
+        """

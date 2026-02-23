@@ -23,7 +23,7 @@ def main():
         "image",
         type=Path,
         nargs="?",
-        default=Path("images/Baskin_New_Engineering.png"),
+        default=Path("images/Baskin_New_Engineering_rotated_8deg.png"),
         help="Path to the image file (default: images/Baskin_New_Engineering.png)",
     )
     args = parser.parse_args()
