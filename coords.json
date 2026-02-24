@@ -1,6 +1,7 @@
 {
   "zoom_coords": [
-    {"center_x": 185, "center_y": 340},
-    {"center_x": 97, "center_y": 340}
+    {"center_x": 245, "center_y": 340, "angle": -90},
+    {"center_x": 97, "center_y": 340, "angle": -90},
+    {"center_x": 79, "center_y": 143, "angle": 180}
   ]
 }

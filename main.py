@@ -45,18 +45,18 @@ def center_crop_image(
     h, w = arr.shape[:2]
 
     if left is not None and top is not None and width is not None and height is not None:
-        # Explicit crop region: clamp to image bounds
-        right = min(left + width, w)
-        bottom = min(top + height, h)
-        left = max(0, left)
-        top = max(0, top)
+        # Explicit crop region: clamp to image bounds (indices must be int for slicing)
+        right = int(min(left + width, w))
+        bottom = int(min(top + height, h))
+        left = int(max(0, left))
+        top = int(max(0, top))
         return arr[top:bottom, left:right].copy()
 
     if center_x is not None and center_y is not None:
         # Center crop around (center_x, center_y); clamp to image bounds
         crop_h, crop_w = int(h * crop_fraction), int(w * crop_fraction)
-        top = np.clip(center_y - crop_h // 2, 0, h - crop_h)
-        left = np.clip(center_x - crop_w // 2, 0, w - crop_w)
+        top = int(np.clip(center_y - crop_h // 2, 0, h - crop_h))
+        left = int(np.clip(center_x - crop_w // 2, 0, w - crop_w))
         return arr[top : top + crop_h, left : left + crop_w].copy()
 
     # Center crop using crop_fraction
@@ -164,7 +164,7 @@ def pixel_to_manim(image_mobject, px: float, py: float, img_width: int, img_heig
 def define_cones(
     tip_point: np.ndarray | tuple[float, float] | None = None,
     *,
-    radius: float = 2.2,
+    radius: float = 1.2,
     angle: float = PI / 4,
     color: str = BLUE,
     fill_opacity: float = 0.35,
@@ -220,7 +220,7 @@ class Slide_6(Scene):
         robot_img.move_to(LEFT * 4.5)
         baskin_img.next_to(robot_img, RIGHT * 3.5, buff=1.0)
 
-        robot_label = Text("PALMS", font="Lato", font_size=36, color=BLACK).next_to(robot_img, UP, buff=0.2)
+        robot_label = Text("PALMS", font="Lato", font_size=36, color=BLACK).next_to(robot_img, DOWN, buff=0.2)
 
         # Robot appears first
         self.play(FadeIn(robot_img), FadeIn(robot_label), run_time=1)
@@ -231,7 +231,7 @@ class Slide_6(Scene):
         self.wait(0.3)
 
         # Visualize zoom in points.
-        self.visualize_points(baskin_img, img_w, img_h, points)
+        # self.visualize_points(baskin_img, img_w, img_h, points)
 
         # Cone (field of view) emanates from the robot toward the floor plan
         cone_tip = robot_img.get_right() + UP * 0.63 + LEFT * 0.8
@@ -241,7 +241,7 @@ class Slide_6(Scene):
         self.wait(0.3)
 
         # Circular crop of floor plan at (center_x, center_y) with border circle
-        circle_height = tan(45 / 2) * 2.2 + 0.35
+        circle_height = tan(45 / 2) * 1.2 + 0.35
         print(circle_height)
         baskin_circular_crop = circular_crop_with_border(
             baskin_path,
@@ -250,25 +250,59 @@ class Slide_6(Scene):
             crop_fraction=0.2,
             height=circle_height,
         )
+        
+        baskin_circular_crop.next_to(cone.get_right(), aligned_edge=LEFT)
+        baskin_circular_crop.shift(LEFT)
+         
+        self.play(FadeIn(baskin_circular_crop), run_time=0.4)
+        self.wait(0.2)
+
+        # Create more cones at all different points (tip at each zoom_coord on the floor plan).
+        # Add half the sector angle so the center (bisector) of the cone aligns with the defined angle.
+        sector_angle = -PI / 4  # same as default in define_cones
+        cone_radius = 1.2  # same as default in define_cones
+        zoom_coords = coords["zoom_coords"]
+        for entry in zoom_coords:
+            cx, cy = entry["center_x"], entry["center_y"]
+            angle_deg = entry.get("angle", 0)
+            angle_rad = angle_deg * PI / 180
+            tip_manim = pixel_to_manim(baskin_img, cx, cy, img_w, img_h)
+            extra_cone = define_cones(tip_point=tip_manim)
+            cone_bisector_angle = angle_rad + sector_angle / 2
+            extra_cone.rotate(cone_bisector_angle, about_point=tip_manim)
+            self.play(FadeIn(extra_cone), run_time=0.4)
+            # Circular crop at the end of the cone (along the bisector, at the arc).
+            end_of_cone = tip_manim + cone_radius * 1.2 * (
+                np.cos(cone_bisector_angle) * RIGHT + np.sin(cone_bisector_angle) * UP
+            )
+            point_crop = circular_crop_with_border(
+                baskin_path,
+                cx,
+                cy,
+                crop_fraction=0.1,
+                height=circle_height - 0.1,
+            )
+            point_crop.move_to(end_of_cone)
+            # Shift crop up or down by angle: positive angle → up, negative → down
+            crop_vertical_shift = 0.55 * (np.cos(angle_rad) * UP + np.sin(angle_rad) * LEFT)
+            point_crop.shift(crop_vertical_shift)
+            self.play(FadeIn(point_crop), run_time=0.4)
+        self.wait(0.2)
 
         dot = Dot(baskin_circular_crop.get_center(), color=RED)
         self.play(FadeIn(dot), run_time=0.4)
         self.play(FadeOut(dot), run_time=0.4)
-        # self.remove(dot)
 
-        baskin_circular_crop.next_to(cone.get_right(), aligned_edge=LEFT)
-        baskin_circular_crop.shift(LEFT * 1.5)
-
-        # Red dot at (center_x, center_y) on the Baskin image
-        dot_pos = pixel_to_manim(baskin_img, center_x, center_y, img_w, img_h)
-
-        dot = Dot(baskin_circular_crop.get_center(), color=RED)
-        
-        self.play(FadeIn(dot), run_time=0.4)
-         
-        self.play(FadeIn(baskin_circular_crop), FadeIn(dot), run_time=0.4)
-        self.wait(0.2)
-
+        # Question mark pops up next to the robot at the end
+        question_mark = Text("?", font_size=72, color=BLACK)
+        question_mark.next_to(robot_img.get_top(), UP, buff=0.2)
+        question_mark.scale(0.3).set(opacity=0)
+        self.play(
+            question_mark.animate.set_opacity(1).scale(1 / 0.3),
+            rate_func=rate_functions.rush_from,
+            run_time=0.5,
+        )
+        self.wait(0.5)
 
         """
         Plan:
